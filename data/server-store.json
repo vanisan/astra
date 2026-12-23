@@ -1,0 +1,38 @@
+{
+  "adminClaimHash": "281e9389e64fa645f2b2df042ae490d9:2e994ef723dea93aef3d63e92331b9d513f74f2cc3ebf67faa9ab914afad8d0b49e21f3e64a35c1c572dea7e493049934830b7b63c7f4e798fee7c404fae240e",
+  "nextObjId": 268435457,
+  "config": {
+    "mode": "embedded",
+    "autoCreateAccounts": true,
+    "protocolVersion": 656,
+    "serverName": "Libertastra C4",
+    "serverId": 1,
+    "maxPlayers": 1000,
+    "rateXp": 7,
+    "rateSp": 7,
+    "rateAdena": 5,
+    "allowedOrigins": [
+      "https://l2-web.libertastra.workers.dev"
+    ],
+    "loginTarget": "",
+    "gameTarget": "",
+    "initFormat": "c4_killer",
+    "blowfishKeyPreset": "c4_21",
+    "blowfishEndian": "le",
+    "publicGameIp": "127.0.0.1",
+    "publicGamePort": 7777
+  },
+  "accounts": {
+    "123213": {
+      "username": "123213",
+      "passwordHash": "721aded82877883403cff1e18f9b2e83:3027205b54fedff8a25c29c61f7dd99032b01b0542993666cde8e87af45678b88fa56a6b85898ecd269f63d7e85e56dc003a6a2c53f02d585b7aa8a775ab27e0",
+      "accessLevel": 0,
+      "createdAt": "2026-12-23T19:05:18.201Z",
+      "lastLoginAt": "2026-12-23T19:05:18.201Z",
+      "lastIp": "185.200.61.153",
+      "banned": false,
+      "loginCount": 1
+    }
+  },
+  "characters": []
+}

@@ -210,7 +210,7 @@ async function start() {
     if (typeof b.rateXp === 'number' && b.rateXp >= 1 && b.rateXp <= 1000) patch.rateXp = Math.floor(b.rateXp);
     if (typeof b.rateSp === 'number' && b.rateSp >= 1 && b.rateSp <= 1000) patch.rateSp = Math.floor(b.rateSp);
     if (typeof b.rateAdena === 'number' && b.rateAdena >= 1 && b.rateAdena <= 1000) patch.rateAdena = Math.floor(b.rateAdena);
-    if (b.initFormat === 'c4_785a' || b.initFormat === 'c4_c621') patch.initFormat = b.initFormat;
+    if (b.initFormat === 'c4_killer' || b.initFormat === 'c4_785a' || b.initFormat === 'c4_c621') patch.initFormat = b.initFormat;
     if (b.blowfishKeyPreset === 'il_16' || b.blowfishKeyPreset === 'c4_20' || b.blowfishKeyPreset === 'c4_21' || b.blowfishKeyPreset === 'c1_21') {
       patch.blowfishKeyPreset = b.blowfishKeyPreset;
     }

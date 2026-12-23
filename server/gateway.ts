@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type http from 'node:http';
 import net from 'node:net';
 import { WebSocket, WebSocketServer } from 'ws';
-import { appendChecksum, verifyChecksum } from './blowfish.ts';
+import { appendChecksum, openC4, sealC4, verifyChecksum } from './blowfish.ts';
 import {
   createStaticLoginCipher,
   decryptLoginRsaBlock,
@@ -198,15 +198,24 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
   let authedUser = '';
   let sessionKey = { loginOk1: 0, loginOk2: 0, playOk1: 0, playOk2: 0 };
 
+  const useKillerScheme = cfg.initFormat === 'c4_killer';
+
   const sendEncrypted = (rawPayload: Buffer, opcodeName: string, summary: string) => {
     if (ws.readyState !== WebSocket.OPEN) return;
     const opcodeHex = `0x${(rawPayload[0] ?? 0).toString(16).padStart(2, '0')}`;
-    // Align to 8 bytes with 4-byte checksum (+ at least 4 bytes space for checksum)
-    const paddedSize = Math.ceil((rawPayload.length + 4) / 8) * 8;
-    const block = Buffer.alloc(paddedSize, 0);
-    rawPayload.copy(block, 0);
-    appendChecksum(block);
-    cipher.encrypt(block, 0, block.length, bfEndian);
+    let block: Buffer;
+    if (useKillerScheme) {
+      // Exact w3nder/lineage-rust Scheme::C4:
+      // aligned = (len + 7) & ~7, total = aligned + 8, checksum at [aligned..aligned+4], trailing 4B zero.
+      block = sealC4(cipher, rawPayload, bfEndian);
+    } else {
+      // Standard L2J / Scheme::Modern: aligned = ceil((len + 4) / 8) * 8, checksum at [len - 4..len].
+      const paddedSize = Math.ceil((rawPayload.length + 4) / 8) * 8;
+      block = Buffer.alloc(paddedSize, 0);
+      rawPayload.copy(block, 0);
+      appendChecksum(block);
+      cipher.encrypt(block, 0, block.length, bfEndian);
+    }
     const framed = framePacket(block);
     ws.send(framed);
     conn.bytesOut += framed.length;
@@ -224,10 +233,27 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     });
   };
 
-  // Send Blowfish-encrypted, 8-byte aligned Init (0x00) packet immediately upon WebSocket connect.
-  // C4 clients reject any login payload whose length (excluding 2-byte header) is not a multiple of 8.
+  // Send Init (0x00) immediately upon WebSocket connect.
   const initPayload = buildLoginInitPacket(sessionId, rsaPair.scrambledModulus, cfg.initFormat);
-  if (cfg.initFormat === 'c4_c621') {
+  if (cfg.initFormat === 'c4_killer') {
+    // Exact w3nder/lineage-rust C4 (L2Killer): 9-byte plaintext Init (0x00 + sessionId:i32 + 656:i32).
+    // Client checks init_is_plaintext(&raw) (len == 9 && raw[0] == 0) and LoginFlow asserts body.len() == 9.
+    const framed = framePacket(initPayload);
+    ws.send(framed);
+    conn.bytesOut += framed.length;
+    conn.packetsOut += 1;
+    store.recordPacket({
+      direction: 'S->C',
+      layer: 'LOGIN',
+      opcode: '0x00',
+      name: 'Init',
+      bytes: framed.length,
+      sessionId: id,
+      account: '',
+      summary: `sessionId=${sessionId} format=c4_killer plaintext=9B scheme=C4/${cfg.blowfishKeyPreset}/${bfEndian}`,
+      hexPreview: formatHexPreview(initPayload),
+    });
+  } else if (cfg.initFormat === 'c4_c621') {
     // c4_c621 already includes encXORPass trailer and is padded to 8-byte boundary (184B).
     const block = Buffer.from(initPayload);
     cipher.encrypt(block, 0, block.length, bfEndian);
@@ -255,6 +281,18 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     );
   }
 
+  const readCString = (data: Buffer, start: number, maxLen: number): string => {
+    const end = Math.min(data.length, start + maxLen);
+    let zeroIdx = end;
+    for (let i = start; i < end; i++) {
+      if (data[i] === 0) {
+        zeroIdx = i;
+        break;
+      }
+    }
+    return data.subarray(start, zeroIdx).toString('utf8').trim();
+  };
+
   const handlePacket = (encrypted: Buffer) => {
     if (encrypted.length < 8 || encrypted.length % 8 !== 0) {
       store.recordPacket({
@@ -271,9 +309,19 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
       return;
     }
 
-    const buf = Buffer.from(encrypted);
-    cipher.decrypt(buf, 0, buf.length, bfEndian);
-    const checksumOk = verifyChecksum(buf);
+    let buf: Buffer;
+    let checksumOk: boolean;
+    if (useKillerScheme) {
+      const opened = openC4(cipher, encrypted, bfEndian);
+      if (!opened.ok) return;
+      buf = opened.body;
+      checksumOk = opened.checksumOk;
+    } else {
+      buf = Buffer.from(encrypted);
+      cipher.decrypt(buf, 0, buf.length, bfEndian);
+      checksumOk = verifyChecksum(buf);
+    }
+
     const opcode = buf[0];
     const opcodeHex = `0x${opcode.toString(16).padStart(2, '0')}`;
 
@@ -295,32 +343,37 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     }
 
     if (opcode === 0x00) {
-      // RequestAuthLogin
-      if (buf.length < 1 + 128) {
-        sendEncrypted(buildLoginFailPacket(0x01), 'LoginFail', 'Занадто короткий RSA-блок');
-        return;
-      }
-      const rsaBlock = buf.subarray(1, 129);
+      // RequestAuthLogin: supports both w3nder/lineage-rust C4 32-byte layout and standard 128-byte RSA block
       let login = '';
       let password = '';
-      try {
-        const decrypted = decryptLoginRsaBlock(rsaPair, rsaBlock);
-        const creds = extractCredentialsFromRsaBlock(decrypted);
-        login = creds.login;
-        password = creds.password;
-      } catch {
-        store.recordPacket({
-          direction: 'C->S',
-          layer: 'LOGIN',
-          opcode: opcodeHex,
-          name: 'RequestAuthLogin',
-          bytes: encrypted.length + 2,
-          sessionId: id,
-          account: '',
-          summary: 'Помилка розшифрування RSA-1024 блоку',
-          hexPreview: formatHexPreview(buf),
-        });
-        sendEncrypted(buildLoginFailPacket(0x01), 'LoginFail', 'RSA decrypt error');
+      if (buf.length >= 1 + 128) {
+        const rsaBlock = buf.subarray(1, 129);
+        try {
+          const decrypted = decryptLoginRsaBlock(rsaPair, rsaBlock);
+          const creds = extractCredentialsFromRsaBlock(decrypted);
+          login = creds.login;
+          password = creds.password;
+        } catch {
+          store.recordPacket({
+            direction: 'C->S',
+            layer: 'LOGIN',
+            opcode: opcodeHex,
+            name: 'RequestAuthLogin',
+            bytes: encrypted.length + 2,
+            sessionId: id,
+            account: '',
+            summary: 'Помилка розшифрування RSA-1024 блоку',
+            hexPreview: formatHexPreview(buf),
+          });
+          sendEncrypted(buildLoginFailPacket(0x01), 'LoginFail', 'RSA decrypt error');
+          return;
+        }
+      } else if (buf.length >= 31) {
+        // Exact w3nder/lineage-rust request_auth_login: [0]=0x00, [1..15]=user, [15..31]=password, [31]=8
+        login = readCString(buf, 1, 14);
+        password = readCString(buf, 15, 16);
+      } else {
+        sendEncrypted(buildLoginFailPacket(0x01), 'LoginFail', `Занадто короткий пакет RequestAuthLogin (${buf.length}B)`);
         return;
       }
 
@@ -535,8 +588,13 @@ function attachEmbeddedGameSession(ws: WebSocket, req: http.IncomingMessage): vo
         summary: `client=${proto} expected=${expected}`,
         hexPreview: formatHexPreview(buf),
       });
-      const key8 = crypt.getKeyCopy();
-      sendPacket(buildKeyPacket(key8), 'KeyPacket', `protocol=${proto} xorKey=${key8.toString('hex')}`, false);
+      const seed = crypt.getSeed();
+      sendPacket(
+        buildKeyPacket(seed, store.getConfig().serverId),
+        'KeyPacket',
+        `protocol=${proto} seed=0x${seed.toString(16)}`,
+        false,
+      );
       crypt.enable();
       return;
     }

@@ -188,10 +188,16 @@ export function SettingsTab({
             <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">Формат Init-пакета Login</label>
             <select
               value={config.initFormat}
-              onChange={(e) => setConfig({ ...config, initFormat: e.target.value as 'c4_785a' | 'c4_c621' })}
+              onChange={(e) =>
+                setConfig({
+                  ...config,
+                  initFormat: e.target.value as 'c4_killer' | 'c4_785a' | 'c4_c621',
+                })
+              }
               className="w-full px-3 py-2 text-sm rounded-md bg-[#0B0F17] border border-[#273449] text-[#F1F5F9] focus:outline-none focus:border-[#D4A14A]"
             >
-              <option value="c4_785a">C4 Classic (0x0000785a, 144B)</option>
+              <option value="c4_killer">w3nder/lineage-rust C4 (9B Init + Scheme::C4)</option>
+              <option value="c4_785a">C4 Classic L2J (0x0000785a, 144B)</option>
               <option value="c4_c621">C4 Extended XOR (0x0000c621, 184B)</option>
             </select>
           </div>

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { hashPassword, verifyPassword, type BlowfishKeyPreset } from './c4Crypto.ts';
 
 export type GatewayMode = 'embedded' | 'proxy';
-export type InitFormat = 'c4_785a' | 'c4_c621';
+export type InitFormat = 'c4_killer' | 'c4_785a' | 'c4_c621';
 export type BlowfishEndian = 'le' | 'be';
 
 export interface ServerConfig {
@@ -161,8 +161,8 @@ function defaultPersistedData(): PersistedData {
       allowedOrigins: getDefaultAllowedOrigins(),
       loginTarget: (process.env.KILLER_LOGIN_TARGET || '').trim(),
       gameTarget: (process.env.KILLER_GAME_TARGET || '').trim(),
-      initFormat: 'c4_785a',
-      blowfishKeyPreset: 'il_16',
+      initFormat: 'c4_killer',
+      blowfishKeyPreset: 'c4_21',
       blowfishEndian: 'le',
       publicGameIp: '127.0.0.1',
       publicGamePort: 7777,

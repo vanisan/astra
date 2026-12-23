@@ -174,6 +174,26 @@ function appendChecksum(buf: Uint8Array): void {
   view.setUint32(buf.length - 4, sum, true);
 }
 
+function xorWordsLeClient(buf: Uint8Array, byteLength: number): number {
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let acc = 0;
+  const end = byteLength & ~3;
+  for (let i = 0; i < end; i += 4) {
+    acc = (acc ^ view.getUint32(i, true)) >>> 0;
+  }
+  return acc;
+}
+
+function sealC4Client(bf: ClientBlowfish, payload: Uint8Array, endian: 'le' | 'be'): Uint8Array {
+  const aligned = (payload.length + 7) & ~7;
+  const out = new Uint8Array(aligned + 8);
+  out.set(payload, 0);
+  const checksum = xorWordsLeClient(out, aligned);
+  new DataView(out.buffer).setUint32(aligned, checksum, true);
+  bf.encrypt(out, endian);
+  return out;
+}
+
 function unscrambleModulus(scrambled: Uint8Array): Uint8Array {
   const out = new Uint8Array(scrambled);
   for (let i = 0; i < 0x40; i++) out[0x40 + i] ^= out[i];
@@ -290,12 +310,9 @@ class ClientGameXor {
   }
 
   private roll(key: Uint8Array, size: number): void {
-    let old = (key[0] | (key[1] << 8) | (key[2] << 16) | (key[3] << 24)) >>> 0;
-    old = (old + size) >>> 0;
-    key[0] = old & 0xff;
-    key[1] = (old >>> 8) & 0xff;
-    key[2] = (old >>> 16) & 0xff;
-    key[3] = (old >>> 24) & 0xff;
+    const view = new DataView(key.buffer, key.byteOffset, 8);
+    const val = (view.getBigUint64(0, true) + BigInt(size)) & 0xffffffffffffffffn;
+    view.setBigUint64(0, val, true);
   }
 }
 
@@ -359,15 +376,18 @@ export async function runC4LoginAndConnectGame(params: {
     params.onLog({ ts: new Date().toLocaleTimeString('uk-UA'), stage, text });
   };
 
-  // Fetch active server Blowfish key & endianness so the built-in test client stays synced with Settings.
+  // Fetch active server Blowfish key, endianness & initFormat so the built-in test client stays synced with Settings.
   let bfKey: Uint8Array = C4_STATIC_BLOWFISH_KEY;
   let bfEndian: 'le' | 'be' = 'le';
+  let initFormat: 'c4_killer' | 'c4_785a' | 'c4_c621' = 'c4_killer';
   try {
     const infoRes = await fetch('/api/gateway/info');
     if (infoRes.ok) {
       const infoJson = (await infoRes.json()) as {
+        initFormat?: 'c4_killer' | 'c4_785a' | 'c4_c621';
         crypto?: { blowfishKeyHex?: string; blowfishEndian?: 'le' | 'be' };
       };
+      if (infoJson.initFormat) initFormat = infoJson.initFormat;
       if (infoJson.crypto?.blowfishKeyHex) bfKey = hexToBytes(infoJson.crypto.blowfishKeyHex);
       if (infoJson.crypto?.blowfishEndian === 'be') bfEndian = 'be';
     }
@@ -386,6 +406,7 @@ export async function runC4LoginAndConnectGame(params: {
     const ws = new WebSocket(loginUrl);
     ws.binaryType = 'arraybuffer';
     const bf = new ClientBlowfish(bfKey);
+    const useKillerScheme = initFormat === 'c4_killer';
     let sessionId = 0;
     let modulusN = 0n;
     let loginOk1 = 0;
@@ -393,6 +414,10 @@ export async function runC4LoginAndConnectGame(params: {
     let settled = false;
 
     const sendEnc = (payload: Uint8Array) => {
+      if (useKillerScheme) {
+        ws.send(frame(sealC4Client(bf, payload, bfEndian)));
+        return;
+      }
       const paddedLen = Math.ceil((payload.length + 4) / 8) * 8;
       const block = new Uint8Array(paddedLen);
       block.set(payload, 0);
@@ -422,8 +447,26 @@ export async function runC4LoginAndConnectGame(params: {
       if (raw.length < 3) return;
       const payload = raw.slice(2);
 
-      // First message from server is Blowfish-encrypted, 8-byte aligned Init (0x00) packet
+      // First message from server is Init (0x00)
       if (sessionId === 0) {
+        if (payload.length === 9 && payload[0] === 0x00) {
+          // Exact w3nder/lineage-rust C4 (L2Killer) plaintext 9-byte Init
+          const v = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+          sessionId = v.getInt32(1, true);
+          const proto = v.getInt32(5, true);
+          push('LOGIN', `Отримано Init (0x00, 9B plaintext): sessionId=${sessionId}, protocol=${proto}.`);
+
+          const reqAuth = new Uint8Array(32);
+          const enc = new TextEncoder();
+          reqAuth[0] = 0x00;
+          reqAuth.set(enc.encode(params.username.trim()).slice(0, 14), 1);
+          reqAuth.set(enc.encode(params.password).slice(0, 16), 15);
+          reqAuth[31] = 8;
+          sendEnc(reqAuth);
+          push('LOGIN', `Відправлено RequestAuthLogin (0x00, 32B Scheme::C4) для «${params.username.trim()}».`);
+          return;
+        }
+
         if (payload.length % 8 !== 0) {
           settled = true;
           clearTimeout(timeout);
@@ -458,6 +501,12 @@ export async function runC4LoginAndConnectGame(params: {
 
       const dec = new Uint8Array(payload);
       bf.decrypt(dec, bfEndian);
+      if (useKillerScheme) {
+        const chkOk = xorWordsLeClient(dec, dec.length - 4) === 0;
+        if (!chkOk) {
+          push('ERR', 'Попередження: невірний checksum Scheme::C4 від сервера.');
+        }
+      }
       const dv = new DataView(dec.buffer);
       const op = dec[0];
 
@@ -479,11 +528,12 @@ export async function runC4LoginAndConnectGame(params: {
         loginOk1 = dv.getInt32(1, true);
         loginOk2 = dv.getInt32(5, true);
         push('LOGIN', `Отримано LoginOk (0x03): sessionKey1=(${loginOk1}, ${loginOk2}).`);
-        const reqList = new Uint8Array(9);
+        const reqList = new Uint8Array(10);
         const rv = new DataView(reqList.buffer);
         reqList[0] = 0x05;
         rv.setInt32(1, loginOk1, true);
         rv.setInt32(5, loginOk2, true);
+        reqList[9] = 4;
         sendEnc(reqList);
         push('LOGIN', 'Запитано список серверів RequestServerList (0x05).');
       } else if (op === 0x01) {
@@ -573,9 +623,21 @@ export async function runC4LoginAndConnectGame(params: {
     const op = body[0];
 
     if (op === 0x00 && !crypt) {
-      const key8 = body.slice(2, 10);
+      let key8: Uint8Array;
+      if (body.length === 14) {
+        // Exact w3nder/lineage-rust GameCrypt::from_key_packet
+        const seed = dv.getUint32(2, true);
+        const tail = (seed & 0x80000000) !== 0 ? 0xffffffff : 0x87546ca1;
+        key8 = new Uint8Array(8);
+        const kv = new DataView(key8.buffer);
+        kv.setUint32(0, seed, true);
+        kv.setUint32(4, tail >>> 0, true);
+        push('GAME', `Отримано KeyPacket (0x00, 14B): seed=0x${seed.toString(16)}, XOR ключ активовано.`);
+      } else {
+        key8 = body.slice(2, 10);
+        push('GAME', `Отримано KeyPacket (0x00): XOR ключ активовано.`);
+      }
       crypt = new ClientGameXor(key8);
-      push('GAME', `Отримано KeyPacket (0x00): XOR ключ активовано.`);
       const nameBytes = encodeUtf16LeZ(params.username.trim().toLowerCase());
       const auth = new Uint8Array(1 + nameBytes.length + 16);
       auth[0] = 0x08;

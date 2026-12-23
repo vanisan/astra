@@ -242,3 +242,53 @@ export function encXORPass(buf: Uint8Array, offset: number, size: number, key: n
   }
   view.setUint32(pos, ecx, true);
 }
+
+/**
+ * XOR all complete 32-bit little-endian words in buf[0..byteLength].
+ */
+export function xorWordsLe(buf: Uint8Array, byteLength = buf.length): number {
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let acc = 0;
+  const end = byteLength & ~3;
+  for (let i = 0; i < end; i += 4) {
+    acc = (acc ^ view.getUint32(i, true)) >>> 0;
+  }
+  return acc;
+}
+
+/**
+ * Exact Scheme::C4 seal matching w3nder/lineage-rust (crates/l2-net/src/login/cipher.rs):
+ * aligned = (len + 7) & ~7; total = aligned + 8; checksum at [aligned..aligned+4], trailing 4 bytes zero.
+ */
+export function sealC4(
+  cipher: L2Blowfish,
+  payload: Uint8Array,
+  endian: 'le' | 'be' = 'le',
+): Buffer {
+  const aligned = (payload.length + 7) & ~7;
+  const out = Buffer.alloc(aligned + 8, 0);
+  out.set(payload, 0);
+  const checksum = xorWordsLe(out, aligned);
+  out.writeUInt32LE(checksum, aligned);
+  cipher.encrypt(out, 0, out.length, endian);
+  return out;
+}
+
+/**
+ * Exact Scheme::C4 open matching w3nder/lineage-rust (crates/l2-net/src/login/cipher.rs):
+ * decrypts 8-byte blocks, verifies xor_words(&out[..len-4]) == 0, strips trailing 8 bytes.
+ */
+export function openC4(
+  cipher: L2Blowfish,
+  encrypted: Uint8Array,
+  endian: 'le' | 'be' = 'le',
+): { ok: boolean; checksumOk: boolean; body: Buffer } {
+  if (encrypted.length === 0 || encrypted.length % 8 !== 0) {
+    return { ok: false, checksumOk: false, body: Buffer.alloc(0) };
+  }
+  const out = Buffer.from(encrypted);
+  cipher.decrypt(out, 0, out.length, endian);
+  const checksumOk = xorWordsLe(out, out.length - 4) === 0;
+  const body = out.subarray(0, out.length - 8);
+  return { ok: true, checksumOk, body };
+}

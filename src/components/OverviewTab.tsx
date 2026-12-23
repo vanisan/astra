@@ -122,7 +122,9 @@ export function OverviewTab({ info, stats, connections, onOpenClient, onOpenSett
           <div className="absolute inset-0 bg-gradient-to-t from-[#0B0F17]/95 via-[#0B0F17]/40 to-transparent" />
           <div className="relative lg:absolute lg:inset-x-0 lg:bottom-0 p-6 flex flex-col justify-end h-full">
             <p className="text-xs text-[#CBD5E1] font-mono">
-              RSA-1024 · {info?.crypto.rsaFingerprint ?? '...'} · {info?.initFormat === 'c4_c621' ? 'Init c621' : 'Init 785a'}
+              {info?.initFormat === 'c4_killer'
+                ? 'Scheme::C4 · 9B Init · C4_KEY 21B'
+                : `RSA-1024 · ${info?.crypto.rsaFingerprint ?? '...'} · ${info?.initFormat === 'c4_c621' ? 'Init c621' : 'Init 785a'}`}
             </p>
             <p className="text-lg font-semibold text-[#F8FAFC] mt-1">
               {stats?.serverName ?? 'Libertastra C4'}

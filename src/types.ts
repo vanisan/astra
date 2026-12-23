@@ -24,7 +24,7 @@ export interface GatewayInfo {
   name: string;
   protocol: number;
   mode: 'embedded' | 'proxy';
-  initFormat: 'c4_785a' | 'c4_c621';
+  initFormat: 'c4_killer' | 'c4_785a' | 'c4_c621';
   autoCreateAccounts: boolean;
   webClientOrigin: string;
   manifestUrl: string;
@@ -118,7 +118,7 @@ export interface AdminConfig {
   allowedOrigins: string[];
   loginTarget: string;
   gameTarget: string;
-  initFormat: 'c4_785a' | 'c4_c621';
+  initFormat: 'c4_killer' | 'c4_785a' | 'c4_c621';
   blowfishKeyPreset: 'il_16' | 'c4_20' | 'c4_21' | 'c1_21';
   blowfishEndian: 'le' | 'be';
   publicGameIp: string;

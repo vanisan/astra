@@ -30,12 +30,12 @@ export const BLOWFISH_KEY_PRESETS: Record<BlowfishKeyPreset, Buffer> = {
 };
 
 /**
- * Default static Blowfish key used by Lineage II C4 Login Server.
+ * Default static Blowfish key used by w3nder/lineage-rust (C4_KEY, 21 bytes).
  */
-export const C4_STATIC_BLOWFISH_KEY = BLOWFISH_KEY_PRESETS.il_16;
+export const C4_STATIC_BLOWFISH_KEY = BLOWFISH_KEY_PRESETS.c4_21;
 
 export function getBlowfishKeyByPreset(preset: BlowfishKeyPreset): Buffer {
-  return BLOWFISH_KEY_PRESETS[preset] || BLOWFISH_KEY_PRESETS.il_16;
+  return BLOWFISH_KEY_PRESETS[preset] || BLOWFISH_KEY_PRESETS.c4_21;
 }
 
 /**
@@ -178,17 +178,30 @@ export function extractCredentialsFromRsaBlock(decrypted: Buffer): { login: stri
 }
 
 /**
- * L2 Game Server stream XOR cipher (per-direction 8-byte rotating key).
+ * L2 C4 Game Server stream XOR cipher matching w3nder/lineage-rust GameCrypt::from_key_packet.
+ * Derives the 8-byte key from a 32-bit seed:
+ *   key[0..4] = seed (LE)
+ *   key[4..8] = (seed & 0x80000000) !== 0 ? 0xffffffff : 0x87546ca1 (LE)
+ * Advances the key as a little-endian 64-bit wrapping integer.
  */
 export class L2GameXorCrypt {
+  private readonly seed: number;
   private readonly inKey: Uint8Array;
   private readonly outKey: Uint8Array;
   private enabled = false;
 
-  constructor(key8?: Uint8Array) {
-    const initial = key8 ? Buffer.from(key8) : crypto.randomBytes(8);
+  constructor(seed?: number) {
+    this.seed = seed !== undefined ? seed >>> 0 : crypto.randomInt(1, 0x7fffffff) >>> 0;
+    const tail = (this.seed & 0x80000000) !== 0 ? 0xffffffff : 0x87546ca1;
+    const initial = Buffer.alloc(8);
+    initial.writeUInt32LE(this.seed, 0);
+    initial.writeUInt32LE(tail >>> 0, 4);
     this.inKey = new Uint8Array(initial);
     this.outKey = new Uint8Array(initial);
+  }
+
+  public getSeed(): number {
+    return this.seed;
   }
 
   public getKeyCopy(): Buffer {
@@ -203,9 +216,9 @@ export class L2GameXorCrypt {
     if (!this.enabled) return;
     let temp = 0;
     for (let i = 0; i < buf.length; i++) {
-      const temp2 = buf[i] & 0xff;
-      buf[i] = (temp2 ^ this.inKey[i & 7] ^ temp) & 0xff;
-      temp = temp2;
+      const cipherByte = buf[i] & 0xff;
+      buf[i] = (cipherByte ^ this.inKey[i & 7] ^ temp) & 0xff;
+      temp = cipherByte;
     }
     this.rollKey(this.inKey, buf.length);
   }
@@ -214,28 +227,21 @@ export class L2GameXorCrypt {
     if (!this.enabled) return;
     let temp = 0;
     for (let i = 0; i < buf.length; i++) {
-      const temp2 = buf[i] & 0xff;
-      temp = (temp2 ^ this.outKey[i & 7] ^ temp) & 0xff;
+      const plainByte = buf[i] & 0xff;
+      temp = (plainByte ^ this.outKey[i & 7] ^ temp) & 0xff;
       buf[i] = temp;
     }
     this.rollKey(this.outKey, buf.length);
   }
 
   private rollKey(key: Uint8Array, size: number): void {
-    let old =
-      (key[0] & 0xff) |
-      ((key[1] & 0xff) << 8) |
-      ((key[2] & 0xff) << 16) |
-      ((key[3] & 0xff) << 24);
-    old = (old + size) >>> 0;
-    key[0] = old & 0xff;
-    key[1] = (old >>> 8) & 0xff;
-    key[2] = (old >>> 16) & 0xff;
-    key[3] = (old >>> 24) & 0xff;
+    const view = new DataView(key.buffer, key.byteOffset, 8);
+    const val = (view.getBigUint64(0, true) + BigInt(size)) & 0xffffffffffffffffn;
+    view.setBigUint64(0, val, true);
   }
 }
 
-export function createStaticLoginCipher(preset: BlowfishKeyPreset = 'il_16'): L2Blowfish {
+export function createStaticLoginCipher(preset: BlowfishKeyPreset = 'c4_21'): L2Blowfish {
   return new L2Blowfish(getBlowfishKeyByPreset(preset));
 }
 

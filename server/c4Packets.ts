@@ -134,6 +134,16 @@ export function buildLoginInitPacket(
   scrambledModulus: Buffer,
   initFormat: InitFormat,
 ): Buffer {
+  if (initFormat === 'c4_killer') {
+    // Exact w3nder/lineage-rust C4 (L2Killer) plaintext 9-byte Init packet:
+    // opcode(0x00) + sessionId(i32le) + protocol(i32le = 656)
+    return new PacketWriter()
+      .writeC(0x00)
+      .writeD(sessionId)
+      .writeD(656)
+      .toBuffer();
+  }
+
   if (initFormat === 'c4_c621') {
     const w = new PacketWriter()
       .writeC(0x00)
@@ -149,7 +159,7 @@ export function buildLoginInitPacket(
       .writeB(C4_STATIC_BLOWFISH_KEY.subarray(0, 16))
       .writeC(0x00);
 
-    let payload = w.toBuffer();
+    const payload = w.toBuffer();
     // Reserve 8 bytes for XOR pass trailer & checksum and align to 8 bytes
     const paddedSize = Math.ceil((payload.length + 8) / 8) * 8;
     const padded = Buffer.alloc(paddedSize, 0);
@@ -253,13 +263,15 @@ export function buildPlayFailPacket(reason: number): Buffer {
 
 // --- Game Server Packets (Protocol 656) ---
 
-export function buildKeyPacket(xorKey8: Buffer): Buffer {
+export function buildKeyPacket(seed: number, serverId = 1): Buffer {
+  // Exact 14-byte KeyPacket matching w3nder/lineage-rust GameCrypt::from_key_packet:
+  // [0]=0x00, [1]=0x01, [2..6]=seed(u32le), [6..10]=1(i32le), [10..14]=serverId(i32le)
   return new PacketWriter()
-    .writeC(0x00) // KeyPacket
-    .writeC(0x01) // protocol ok
-    .writeB(xorKey8)
-    .writeD(0x01) // useBlowfish / enabled
-    .writeD(0x01) // serverId
+    .writeC(0x00)
+    .writeC(0x01)
+    .writeD(seed | 0)
+    .writeD(0x01)
+    .writeD(serverId | 0)
     .toBuffer();
 }
 
@@ -327,7 +339,7 @@ export function buildCharDeleteOkPacket(): Buffer {
 }
 
 export function buildCharSelectedPacket(ch: CharacterRecord, sessionId: number): Buffer {
-  return new PacketWriter()
+  const w = new PacketWriter()
     .writeC(0x15)
     .writeS(ch.name)
     .writeD(ch.objId)
@@ -347,20 +359,22 @@ export function buildCharSelectedPacket(ch: CharacterRecord, sessionId: number):
     .writeD(ch.sp)
     .writeD(ch.exp)
     .writeD(ch.level)
-    .writeD(ch.karma)
-    .writeD(0)
-    .writeD(40) // INT
-    .writeD(40) // STR
-    .writeD(40) // CON
-    .writeD(40) // MEN
-    .writeD(40) // DEX
-    .writeD(40) // WIT
-    .writeD(0)
-    .writeD(0)
-    .writeD(0)
-    .writeB(Buffer.alloc(36, 0))
-    .writeD(0) // game time
-    .toBuffer();
+    .writeD(ch.karma);
+
+  // 40 x i32 middle block (matches w3nder/lineage-rust read_character_selected)
+  for (let i = 0; i < 40; i++) {
+    if (i === 1) w.writeD(40); // INT
+    else if (i === 2) w.writeD(40); // STR
+    else if (i === 3) w.writeD(40); // CON
+    else if (i === 4) w.writeD(40); // MEN
+    else if (i === 5) w.writeD(40); // DEX
+    else if (i === 6) w.writeD(40); // WIT
+    else w.writeD(0);
+  }
+  w.writeD(0); // inspector count
+  w.writeD(0); // tail_head
+  for (let i = 0; i < 4; i++) w.writeD(0); // tail[4]
+  return w.toBuffer();
 }
 
 export function buildUserInfoPacket(ch: CharacterRecord): Buffer {
@@ -390,13 +404,41 @@ export function buildUserInfoPacket(ch: CharacterRecord): Buffer {
     .writeD(ch.sp)
     .writeD(0) // current load
     .writeD(80000) // max load
-    .writeD(20) // active weapon item
-    .writeD(ch.hairStyle)
-    .writeD(ch.hairColor)
-    .writeD(ch.face)
-    .writeD(ch.pvpKills)
-    .writeD(ch.pkKills)
-    .writeD(ch.karma);
+    .writeD(20); // attack_range / active weapon item
+
+  // 16 paperdoll objIds + 16 paperdoll itemIds
+  for (let i = 0; i < 16; i++) w.writeD(0);
+  for (let i = 0; i < 16; i++) w.writeD(0);
+
+  // p_atk, atk_spd, p_def, evasion, accuracy, critical, m_atk, cast_spd, atk_reuse, m_def
+  w.writeD(20).writeD(300).writeD(50).writeD(30).writeD(30).writeD(40).writeD(15).writeD(300).writeD(0).writeD(40);
+  w.writeD(0); // pvp_flag
+  w.writeD(ch.karma);
+  // run, walk, swimRun, swimWalk, flyRun x2, flyWalk x2
+  w.writeD(115).writeD(80).writeD(50).writeD(50).writeD(0).writeD(0).writeD(0).writeD(0);
+  // speed_multiplier, atk_speed_multiplier, collision_radius, collision_height
+  w.writeF(1.0).writeF(1.0).writeF(9.0).writeF(23.0);
+  w.writeD(ch.hairStyle).writeD(ch.hairColor).writeD(ch.face);
+  w.writeD(0); // builder_level
+  w.writeS(''); // title
+  w.writeD(0).writeD(0).writeD(0).writeD(0).writeD(0); // clan/crest/ally/crest/relation
+  w.writeC(0).writeC(0).writeC(0); // mount, private_store, dwarven_craft
+  w.writeD(ch.pkKills).writeD(ch.pvpKills);
+  w.writeH(0); // cubics count
+  w.writeC(0); // looking for party
+  w.writeD(0); // abnormal_effect
+  w.writeC(0); // unk
+  w.writeB(Buffer.alloc(32, 0)); // privileges (32B)
+  w.writeH(0).writeH(0); // recom_left, recom_have
+  w.writeD(0);
+  w.writeH(80); // inventory_limit
+  w.writeD(0).writeD(0);
+  w.writeD(40).writeD(40); // max_cp, cp
+  w.writeC(0).writeC(0); // enchant_effect, unk
+  w.writeD(0);
+  w.writeC(0).writeC(0).writeC(0); // noble, hero, unk
+  w.writeD(0).writeD(0).writeD(0);
+  w.writeD(0xffffff); // name_color
   return w.toBuffer();
 }
 
