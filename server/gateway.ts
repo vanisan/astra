@@ -18,6 +18,7 @@ import {
   buildCharSelectInfoPacket,
   buildCreatureSayPacket,
   buildGGAuthPacket,
+  buildKeyPacket,
   buildLoginFailPacket,
   buildLoginInitPacket,
   buildLoginOkPacket,
@@ -27,7 +28,6 @@ import {
   buildPlayOkPacket,
   buildServerListPacket,
   buildUserInfoPacket,
-  buildKeyPacket,
   formatHexPreview,
   framePacket,
   PacketReader,
@@ -78,7 +78,7 @@ export function parseUpstreamTarget(target: string): { host: string; port: numbe
 }
 
 function isOriginAllowed(origin: string | undefined, reqHost: string | undefined): boolean {
-  if (!origin) return true; // Native / CLI / server-to-server clients
+  if (!origin) return true;
   let parsed: URL;
   try {
     parsed = new URL(origin);
@@ -157,7 +157,6 @@ function createPacketStreamDecoder(onPacket: (payload: Buffer) => void) {
     while (pending.length >= 2) {
       const totalLen = pending.readUInt16LE(0);
       if (totalLen < 2 || totalLen > MAX_WS_PAYLOAD) {
-        // Malformed stream header; reset buffer safely
         pending = Buffer.alloc(0);
         return;
       }
@@ -205,11 +204,8 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     const opcodeHex = `0x${(rawPayload[0] ?? 0).toString(16).padStart(2, '0')}`;
     let block: Buffer;
     if (useKillerScheme) {
-      // Exact w3nder/lineage-rust Scheme::C4:
-      // aligned = (len + 7) & ~7, total = aligned + 8, checksum at [aligned..aligned+4], trailing 4B zero.
       block = sealC4(cipher, rawPayload, bfEndian);
     } else {
-      // Standard L2J / Scheme::Modern: aligned = ceil((len + 4) / 8) * 8, checksum at [len - 4..len].
       const paddedSize = Math.ceil((rawPayload.length + 4) / 8) * 8;
       block = Buffer.alloc(paddedSize, 0);
       rawPayload.copy(block, 0);
@@ -233,11 +229,8 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     });
   };
 
-  // Send Init (0x00) immediately upon WebSocket connect.
   const initPayload = buildLoginInitPacket(sessionId, rsaPair.scrambledModulus, cfg.initFormat);
   if (cfg.initFormat === 'c4_killer') {
-    // Exact w3nder/lineage-rust C4 (L2Killer): 9-byte plaintext Init (0x00 + sessionId:i32 + 656:i32).
-    // Client checks init_is_plaintext(&raw) (len == 9 && raw[0] == 0) and LoginFlow asserts body.len() == 9.
     const framed = framePacket(initPayload);
     ws.send(framed);
     conn.bytesOut += framed.length;
@@ -254,7 +247,6 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
       hexPreview: formatHexPreview(initPayload),
     });
   } else if (cfg.initFormat === 'c4_c621') {
-    // c4_c621 already includes encXORPass trailer and is padded to 8-byte boundary (184B).
     const block = Buffer.from(initPayload);
     cipher.encrypt(block, 0, block.length, bfEndian);
     const framed = framePacket(block);
@@ -273,7 +265,6 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
       hexPreview: formatHexPreview(initPayload),
     });
   } else {
-    // c4_785a: 137B raw -> 144B (18x8) with 4-byte XOR checksum -> Blowfish ECB -> 146B framed.
     sendEncrypted(
       initPayload,
       'Init',
@@ -326,7 +317,6 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     const opcodeHex = `0x${opcode.toString(16).padStart(2, '0')}`;
 
     if (opcode === 0x07) {
-      // RequestGGAuth
       store.recordPacket({
         direction: 'C->S',
         layer: 'LOGIN',
@@ -343,7 +333,6 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     }
 
     if (opcode === 0x00) {
-      // RequestAuthLogin: supports both w3nder/lineage-rust C4 32-byte layout and standard 128-byte RSA block
       let login = '';
       let password = '';
       if (buf.length >= 1 + 128) {
@@ -369,7 +358,6 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
           return;
         }
       } else if (buf.length >= 31) {
-        // Exact w3nder/lineage-rust request_auth_login: [0]=0x00, [1..15]=user, [15..31]=password, [31]=8
         login = readCString(buf, 1, 14);
         password = readCString(buf, 15, 16);
       } else {
@@ -415,7 +403,7 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
       } else if (authResult.status === 'invalid_password') {
         sendEncrypted(buildLoginFailPacket(0x02), 'LoginFail', `Невірний пароль: ${maskedLogin}`);
       } else if (authResult.status === 'registration_disabled') {
-        sendEncrypted(buildLoginFailPacket(0x03), 'LoginFail', `Акаунт не знайдено (автореєстрація вимкнена)`);
+        sendEncrypted(buildLoginFailPacket(0x03), 'LoginFail', 'Акаунт не знайдено (автореєстрація вимкнена)');
       } else {
         sendEncrypted(buildLoginFailPacket(0x03), 'LoginFail', 'Некоректний логін або пароль');
       }
@@ -423,7 +411,6 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     }
 
     if (opcode === 0x05) {
-      // RequestServerList
       store.recordPacket({
         direction: 'C->S',
         layer: 'LOGIN',
@@ -449,7 +436,6 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     }
 
     if (opcode === 0x02) {
-      // RequestServerLogin
       const reader = new PacketReader(buf.subarray(1));
       const ok1 = reader.readD();
       const ok2 = reader.readD();
@@ -574,7 +560,6 @@ function attachEmbeddedGameSession(ws: WebSocket, req: http.IncomingMessage): vo
     const reader = new PacketReader(buf.subarray(1));
 
     if (opcode === 0x00) {
-      // ProtocolVersion
       const proto = reader.readD();
       const expected = store.getConfig().protocolVersion;
       store.recordPacket({
@@ -600,7 +585,6 @@ function attachEmbeddedGameSession(ws: WebSocket, req: http.IncomingMessage): vo
     }
 
     if (opcode === 0x08) {
-      // AuthLogin
       const loginName = reader.readS();
       const playOk2 = reader.readD();
       const playOk1 = reader.readD();
@@ -639,13 +623,59 @@ function attachEmbeddedGameSession(ws: WebSocket, req: http.IncomingMessage): vo
       return;
     }
 
+    if (opcode === 0x0e) {
+      store.recordPacket({
+        direction: 'C->S',
+        layer: 'GAME',
+        opcode: opcodeHex,
+        name: 'RequestNewCharacter',
+        bytes: raw.length + 2,
+        sessionId: id,
+        account: state.account,
+        summary: 'Open character creation screen',
+        hexPreview: formatHexPreview(buf),
+      });
+
+      const templates = [
+        { race: 0, classId: 0, str: 40, dex: 30, con: 43, int: 21, wit: 11, men: 25 },
+        { race: 0, classId: 10, str: 22, dex: 21, con: 27, int: 41, wit: 20, men: 39 },
+        { race: 1, classId: 18, str: 36, dex: 35, con: 36, int: 23, wit: 14, men: 26 },
+        { race: 1, classId: 25, str: 21, dex: 24, con: 25, int: 37, wit: 23, men: 40 },
+        { race: 2, classId: 31, str: 41, dex: 34, con: 32, int: 25, wit: 12, men: 26 },
+        { race: 2, classId: 38, str: 23, dex: 23, con: 24, int: 44, wit: 19, men: 37 },
+        { race: 3, classId: 44, str: 40, dex: 27, con: 47, int: 27, wit: 10, men: 24 },
+        { race: 3, classId: 49, str: 27, dex: 26, con: 31, int: 31, wit: 15, men: 42 },
+        { race: 4, classId: 53, str: 39, dex: 29, con: 45, int: 20, wit: 10, men: 27 },
+      ];
+
+      const body: number[] = [0x17];
+      const pushD = (v: number) => {
+        const b = Buffer.alloc(4);
+        b.writeInt32LE(v | 0, 0);
+        body.push(...b);
+      };
+
+      pushD(templates.length);
+      for (const t of templates) {
+        pushD(t.race);
+        pushD(t.classId);
+        pushD(0x46); pushD(t.str); pushD(0x0a);
+        pushD(0x46); pushD(t.dex); pushD(0x0a);
+        pushD(0x46); pushD(t.con); pushD(0x0a);
+        pushD(0x46); pushD(t.int); pushD(0x0a);
+        pushD(0x46); pushD(t.wit); pushD(0x0a);
+        pushD(0x46); pushD(t.men); pushD(0x0a);
+      }
+
+      sendPacket(Buffer.from(body), 'NewCharacter', `templates=${templates.length}`);
+      return;
+    }
+
     if (opcode === 0x0b) {
-      // CharacterCreate
       const name = reader.readS();
       const race = reader.readD();
       const sex = reader.readD();
       const classId = reader.readD();
-      // skip 6 base stats
       for (let i = 0; i < 6; i++) reader.readD();
       const hairStyle = reader.readD();
       const hairColor = reader.readD();
@@ -685,7 +715,6 @@ function attachEmbeddedGameSession(ws: WebSocket, req: http.IncomingMessage): vo
     }
 
     if (opcode === 0x0c) {
-      // CharacterDelete
       const slot = reader.readD();
       store.deleteCharacterBySlot(state.account, slot);
       store.recordPacket({
@@ -706,7 +735,6 @@ function attachEmbeddedGameSession(ws: WebSocket, req: http.IncomingMessage): vo
     }
 
     if (opcode === 0x0d) {
-      // CharacterSelected
       const slot = reader.readD();
       const ch = store.getCharacterBySlot(state.account, slot);
       store.recordPacket({
@@ -730,7 +758,6 @@ function attachEmbeddedGameSession(ws: WebSocket, req: http.IncomingMessage): vo
     }
 
     if (opcode === 0x03) {
-      // EnterWorld
       store.recordPacket({
         direction: 'C->S',
         layer: 'GAME',
@@ -761,7 +788,6 @@ function attachEmbeddedGameSession(ws: WebSocket, req: http.IncomingMessage): vo
     }
 
     if (opcode === 0x38) {
-      // Say2
       const text = reader.readS();
       const type = reader.readD();
       const sender = state.activeChar?.name || state.account;
@@ -783,7 +809,6 @@ function attachEmbeddedGameSession(ws: WebSocket, req: http.IncomingMessage): vo
     }
 
     if (opcode === 0x01) {
-      // MoveBackwardToLocation
       const toX = reader.readD();
       const toY = reader.readD();
       const toZ = reader.readD();
@@ -813,7 +838,6 @@ function attachEmbeddedGameSession(ws: WebSocket, req: http.IncomingMessage): vo
     }
 
     if (opcode === 0x09) {
-      // Logout
       store.recordPacket({
         direction: 'C->S',
         layer: 'GAME',
@@ -975,7 +999,6 @@ function attachConsoleStream(ws: WebSocket): void {
     }
   };
 
-  // Initial snapshot
   send('snapshot', {
     stats: store.getStatsSnapshot(),
     connections: Array.from(store.activeConnections.values()),
@@ -999,79 +1022,56 @@ function attachConsoleStream(ws: WebSocket): void {
   });
 }
 
-export function attachGatewayServer(server: http.Server): void {
-  const wss = new WebSocketServer({
-    noServer: true,
-    maxPayload: MAX_WS_PAYLOAD,
-  });
+export function attachGatewayServer(server: http.Server): WebSocketServer {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD });
 
   server.on('upgrade', (req, socket, head) => {
-    let urlObj: URL;
-    try {
-      urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-    } catch {
-      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-
-    const pathname = urlObj.pathname.replace(/\/+$/, '') || '/';
-    const isConsole = pathname === '/ws/console';
-    const isLogin =
-      pathname === '/ws/login' ||
-      pathname === '/login' ||
-      pathname === '/gw/login' ||
-      pathname === '/ws/login/login' ||
-      pathname === '/login/login';
-    const isGame =
-      pathname === '/ws/game' ||
-      pathname === '/game' ||
-      pathname === '/gw/game' ||
-      pathname === '/ws/login/game' ||
-      pathname === '/ws/game/game' ||
-      pathname === '/login/game';
-    const isGenericGw = pathname === '/gw' || pathname === '/ws/gw' || pathname === '/gateway' || pathname === '/ws';
-
-    if (!isConsole && !isLogin && !isGame && !isGenericGw) {
-      // Leave unhandled upgrades alone (e.g. if any external proxy uses another path)
-      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-
+    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const pathname = reqUrl.pathname;
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+
     if (!isOriginAllowed(origin, req.headers.host)) {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
       return;
     }
 
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      if (isConsole) {
-        attachConsoleStream(ws);
-        return;
-      }
+    const mode = store.getConfig().mode;
+    const matchRoute = (route: '/gw/login' | '/gw/game' | '/gw/proxy/login' | '/gw/proxy/game' | '/gw/console') => {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        if (route === '/gw/console') {
+          attachConsoleStream(ws);
+          return;
+        }
+        if (mode === 'proxy') {
+          attachTcpProxySession(ws, req, route.endsWith('/game') ? 'game' : 'login');
+          return;
+        }
+        if (route === '/gw/game') {
+          attachEmbeddedGameSession(ws, req);
+        } else {
+          attachEmbeddedLoginSession(ws, req);
+        }
+      });
+    };
 
-      let kind: 'login' | 'game' = 'login';
-      if (isGame) kind = 'game';
-      else if (isGenericGw) {
-        const targetParam = (
-          urlObj.searchParams.get('target') ||
-          urlObj.searchParams.get('type') ||
-          urlObj.searchParams.get('service') ||
-          ''
-        ).toLowerCase();
-        if (targetParam === 'game') kind = 'game';
-      }
-
-      const mode = store.getConfig().mode;
-      if (mode === 'proxy') {
-        attachTcpProxySession(ws, req, kind);
-      } else if (kind === 'game') {
-        attachEmbeddedGameSession(ws, req);
-      } else {
-        attachEmbeddedLoginSession(ws, req);
-      }
-    });
+    if (pathname === '/gw/login' || pathname === '/login' || pathname === '/ws/login') {
+      matchRoute('/gw/login');
+    } else if (pathname === '/gw/game' || pathname === '/game' || pathname === '/ws/game') {
+      matchRoute('/gw/game');
+    } else if (pathname === '/gw/proxy/login') {
+      matchRoute('/gw/proxy/login');
+    } else if (pathname === '/gw/proxy/game') {
+      matchRoute('/gw/proxy/game');
+    } else if (pathname === '/gw/console' || pathname === '/ws/console') {
+      matchRoute('/gw/console');
+    } else {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+      socket.destroy();
+    }
   });
+
+  return wss;
 }
+
+export { attachGatewayServer as attachGatewayWebSockets };
