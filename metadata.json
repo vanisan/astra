@@ -1,0 +1,6 @@
+{
+  "name": "L2 C4 Gateway",
+  "description": "WebSocket-шлюз (WSS) і вбудований сервер Lineage II Chronicle 4 (протокол 656) з автоматичною реєстрацією при логіні для веб-клієнта w3nder/lineage-rust.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
