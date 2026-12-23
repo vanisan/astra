@@ -222,24 +222,37 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     });
   };
 
-  // Send un-Blowfished Init packet immediately upon WebSocket connect
+  // Send Blowfish-encrypted, 8-byte aligned Init (0x00) packet immediately upon WebSocket connect.
+  // C4 clients reject any login payload whose length (excluding 2-byte header) is not a multiple of 8.
   const cfg = store.getConfig();
   const initPayload = buildLoginInitPacket(sessionId, rsaPair.scrambledModulus, cfg.initFormat);
-  const initFramed = framePacket(initPayload);
-  ws.send(initFramed);
-  conn.bytesOut += initFramed.length;
-  conn.packetsOut += 1;
-  store.recordPacket({
-    direction: 'S->C',
-    layer: 'LOGIN',
-    opcode: '0x00',
-    name: 'Init',
-    bytes: initFramed.length,
-    sessionId: id,
-    account: '',
-    summary: `sessionId=${sessionId} format=${cfg.initFormat} rsa=${rsaPair.fingerprint}`,
-    hexPreview: formatHexPreview(initPayload),
-  });
+  if (cfg.initFormat === 'c4_c621') {
+    // c4_c621 already includes encXORPass trailer and is padded to 8-byte boundary (184B).
+    const block = Buffer.from(initPayload);
+    cipher.encrypt(block);
+    const framed = framePacket(block);
+    ws.send(framed);
+    conn.bytesOut += framed.length;
+    conn.packetsOut += 1;
+    store.recordPacket({
+      direction: 'S->C',
+      layer: 'LOGIN',
+      opcode: '0x00',
+      name: 'Init',
+      bytes: framed.length,
+      sessionId: id,
+      account: '',
+      summary: `sessionId=${sessionId} format=${cfg.initFormat} rsa=${rsaPair.fingerprint} payload=${block.length}B`,
+      hexPreview: formatHexPreview(initPayload),
+    });
+  } else {
+    // c4_785a: 137B raw -> 144B (18x8) with 4-byte XOR checksum -> Blowfish ECB -> 146B framed.
+    sendEncrypted(
+      initPayload,
+      'Init',
+      `sessionId=${sessionId} format=${cfg.initFormat} rsa=${rsaPair.fingerprint} payload=144B`,
+    );
+  }
 
   const handlePacket = (encrypted: Buffer) => {
     if (encrypted.length < 8 || encrypted.length % 8 !== 0) {

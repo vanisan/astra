@@ -395,12 +395,20 @@ export async function runC4LoginAndConnectGame(params: {
       if (raw.length < 3) return;
       const payload = raw.slice(2);
 
-      // First message from server is un-Blowfished Init packet
+      // First message from server is Blowfish-encrypted, 8-byte aligned Init (0x00) packet
       if (sessionId === 0) {
+        if (payload.length % 8 !== 0) {
+          settled = true;
+          clearTimeout(timeout);
+          ws.close();
+          reject(new Error(`Init payload не кратний 8 байтам (${payload.length}B)`));
+          return;
+        }
         const initCopy = new Uint8Array(payload);
+        bf.decrypt(initCopy);
         const view = new DataView(initCopy.buffer);
         const protoPeek = view.getUint32(5, true);
-        if (protoPeek === 0x0000c621 || initCopy.length > 140) {
+        if (protoPeek === 0x0000c621 || initCopy.length > 152) {
           decXORPass(initCopy);
         }
         const v2 = new DataView(initCopy.buffer);
@@ -409,7 +417,7 @@ export async function runC4LoginAndConnectGame(params: {
         const scrambled = initCopy.slice(9, 137);
         const rawMod = unscrambleModulus(scrambled);
         modulusN = bytesToBigInt(rawMod);
-        push('LOGIN', `Отримано Init (0x00): sessionId=${sessionId}, proto=0x${proto.toString(16)}, RSA-1024 розшифровано.`);
+        push('LOGIN', `Отримано Init (0x00, ${payload.length}B): sessionId=${sessionId}, proto=0x${proto.toString(16)}, RSA-1024 розшифровано.`);
 
         // Send RequestGGAuth (0x07)
         const gg = new Uint8Array(5);
