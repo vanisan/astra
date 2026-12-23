@@ -135,23 +135,34 @@ class ClientBlowfish {
     return [l, r];
   }
 
-  encrypt(buf: Uint8Array): void {
+  encrypt(buf: Uint8Array, endian: 'le' | 'be' = 'le'): void {
     const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const little = endian === 'le';
     for (let i = 0; i + 8 <= buf.length; i += 8) {
-      const [nl, nr] = this.encPair(view.getUint32(i, true), view.getUint32(i + 4, true));
-      view.setUint32(i, nl, true);
-      view.setUint32(i + 4, nr, true);
+      const [nl, nr] = this.encPair(view.getUint32(i, little), view.getUint32(i + 4, little));
+      view.setUint32(i, nl, little);
+      view.setUint32(i + 4, nr, little);
     }
   }
 
-  decrypt(buf: Uint8Array): void {
+  decrypt(buf: Uint8Array, endian: 'le' | 'be' = 'le'): void {
     const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const little = endian === 'le';
     for (let i = 0; i + 8 <= buf.length; i += 8) {
-      const [nl, nr] = this.decPair(view.getUint32(i, true), view.getUint32(i + 4, true));
-      view.setUint32(i, nl, true);
-      view.setUint32(i + 4, nr, true);
+      const [nl, nr] = this.decPair(view.getUint32(i, little), view.getUint32(i + 4, little));
+      view.setUint32(i, nl, little);
+      view.setUint32(i + 4, nr, little);
     }
   }
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.replace(/[^0-9a-fA-F]/g, '');
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
 }
 
 function appendChecksum(buf: Uint8Array): void {
@@ -348,6 +359,22 @@ export async function runC4LoginAndConnectGame(params: {
     params.onLog({ ts: new Date().toLocaleTimeString('uk-UA'), stage, text });
   };
 
+  // Fetch active server Blowfish key & endianness so the built-in test client stays synced with Settings.
+  let bfKey: Uint8Array = C4_STATIC_BLOWFISH_KEY;
+  let bfEndian: 'le' | 'be' = 'le';
+  try {
+    const infoRes = await fetch('/api/gateway/info');
+    if (infoRes.ok) {
+      const infoJson = (await infoRes.json()) as {
+        crypto?: { blowfishKeyHex?: string; blowfishEndian?: 'le' | 'be' };
+      };
+      if (infoJson.crypto?.blowfishKeyHex) bfKey = hexToBytes(infoJson.crypto.blowfishKeyHex);
+      if (infoJson.crypto?.blowfishEndian === 'be') bfEndian = 'be';
+    }
+  } catch {
+    // Fall back to built-in default key
+  }
+
   const keys = await new Promise<{
     loginOk1: number;
     loginOk2: number;
@@ -358,7 +385,7 @@ export async function runC4LoginAndConnectGame(params: {
     push('LOGIN', `Відкриття WSS з'єднання: ${loginUrl}`);
     const ws = new WebSocket(loginUrl);
     ws.binaryType = 'arraybuffer';
-    const bf = new ClientBlowfish(C4_STATIC_BLOWFISH_KEY);
+    const bf = new ClientBlowfish(bfKey);
     let sessionId = 0;
     let modulusN = 0n;
     let loginOk1 = 0;
@@ -370,7 +397,7 @@ export async function runC4LoginAndConnectGame(params: {
       const block = new Uint8Array(paddedLen);
       block.set(payload, 0);
       appendChecksum(block);
-      bf.encrypt(block);
+      bf.encrypt(block, bfEndian);
       ws.send(frame(block));
     };
 
@@ -405,7 +432,7 @@ export async function runC4LoginAndConnectGame(params: {
           return;
         }
         const initCopy = new Uint8Array(payload);
-        bf.decrypt(initCopy);
+        bf.decrypt(initCopy, bfEndian);
         const view = new DataView(initCopy.buffer);
         const protoPeek = view.getUint32(5, true);
         if (protoPeek === 0x0000c621 || initCopy.length > 152) {
@@ -430,7 +457,7 @@ export async function runC4LoginAndConnectGame(params: {
       }
 
       const dec = new Uint8Array(payload);
-      bf.decrypt(dec);
+      bf.decrypt(dec, bfEndian);
       const dv = new DataView(dec.buffer);
       const op = dec[0];
 

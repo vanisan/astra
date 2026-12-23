@@ -163,32 +163,34 @@ export class L2Blowfish {
   }
 
   /**
-   * L2J Blowfish ECB encrypt in-place (little-endian 32-bit block words).
+   * L2J Blowfish ECB encrypt in-place (little-endian 32-bit block words by default, or big-endian for diagnostics).
    */
-  public encrypt(buf: Uint8Array, offset = 0, length = buf.length - offset): void {
+  public encrypt(buf: Uint8Array, offset = 0, length = buf.length - offset, endian: 'le' | 'be' = 'le'): void {
     const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const little = endian === 'le';
     const end = offset + (length & ~7);
     for (let i = offset; i < end; i += 8) {
-      const xl = view.getUint32(i, true);
-      const xr = view.getUint32(i + 4, true);
+      const xl = view.getUint32(i, little);
+      const xr = view.getUint32(i + 4, little);
       const [nl, nr] = this.encryptPair(xl, xr);
-      view.setUint32(i, nl, true);
-      view.setUint32(i + 4, nr, true);
+      view.setUint32(i, nl, little);
+      view.setUint32(i + 4, nr, little);
     }
   }
 
   /**
-   * L2J Blowfish ECB decrypt in-place (little-endian 32-bit block words).
+   * L2J Blowfish ECB decrypt in-place (little-endian 32-bit block words by default, or big-endian for diagnostics).
    */
-  public decrypt(buf: Uint8Array, offset = 0, length = buf.length - offset): void {
+  public decrypt(buf: Uint8Array, offset = 0, length = buf.length - offset, endian: 'le' | 'be' = 'le'): void {
     const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const little = endian === 'le';
     const end = offset + (length & ~7);
     for (let i = offset; i < end; i += 8) {
-      const xl = view.getUint32(i, true);
-      const xr = view.getUint32(i + 4, true);
+      const xl = view.getUint32(i, little);
+      const xr = view.getUint32(i + 4, little);
       const [nl, nr] = this.decryptPair(xl, xr);
-      view.setUint32(i, nl, true);
-      view.setUint32(i + 4, nr, true);
+      view.setUint32(i, nl, little);
+      view.setUint32(i + 4, nr, little);
     }
   }
 }

@@ -191,8 +191,37 @@ export function SettingsTab({
               onChange={(e) => setConfig({ ...config, initFormat: e.target.value as 'c4_785a' | 'c4_c621' })}
               className="w-full px-3 py-2 text-sm rounded-md bg-[#0B0F17] border border-[#273449] text-[#F1F5F9] focus:outline-none focus:border-[#D4A14A]"
             >
-              <option value="c4_785a">C4 Classic (0x0000785a)</option>
-              <option value="c4_c621">C4 Extended XOR (0x0000c621)</option>
+              <option value="c4_785a">C4 Classic (0x0000785a, 144B)</option>
+              <option value="c4_c621">C4 Extended XOR (0x0000c621, 184B)</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">Статичний ключ Blowfish</label>
+            <select
+              value={config.blowfishKeyPreset}
+              onChange={(e) =>
+                setConfig({
+                  ...config,
+                  blowfishKeyPreset: e.target.value as 'il_16' | 'c4_20' | 'c4_21' | 'c1_21',
+                })
+              }
+              className="w-full px-3 py-2 text-sm rounded-md bg-[#0B0F17] border border-[#273449] text-[#F1F5F9] focus:outline-none focus:border-[#D4A14A]"
+            >
+              <option value="il_16">L2J 16B (6B 60 CB 5B ... 6C 6C)</option>
+              <option value="c4_20">C4 20B без \0 (5F 3B 35 2E ... 24)</option>
+              <option value="c4_21">C4 21B з \0 (5F 3B 35 2E ... 24 00)</option>
+              <option value="c1_21">C1/C2 21B (5B 3B 27 2E ... 5D 00)</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#CBD5E1] mb-1.5">Порядок слів Blowfish</label>
+            <select
+              value={config.blowfishEndian}
+              onChange={(e) => setConfig({ ...config, blowfishEndian: e.target.value as 'le' | 'be' })}
+              className="w-full px-3 py-2 text-sm rounded-md bg-[#0B0F17] border border-[#273449] text-[#F1F5F9] focus:outline-none focus:border-[#D4A14A]"
+            >
+              <option value="le">Little-Endian (L2J NewCrypt)</option>
+              <option value="be">Big-Endian (стандартний Blowfish)</option>
             </select>
           </div>
           <div>

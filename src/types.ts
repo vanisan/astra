@@ -40,6 +40,8 @@ export interface GatewayInfo {
   crypto: {
     rsaBits: number;
     rsaFingerprint: string;
+    blowfishKeyPreset: 'il_16' | 'c4_20' | 'c4_21' | 'c1_21';
+    blowfishEndian: 'le' | 'be';
     blowfishKeyHex: string;
   };
   stats: ServerStats;
@@ -117,6 +119,8 @@ export interface AdminConfig {
   loginTarget: string;
   gameTarget: string;
   initFormat: 'c4_785a' | 'c4_c621';
+  blowfishKeyPreset: 'il_16' | 'c4_20' | 'c4_21' | 'c1_21';
+  blowfishEndian: 'le' | 'be';
   publicGameIp: string;
   publicGamePort: number;
 }

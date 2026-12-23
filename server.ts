@@ -3,7 +3,7 @@ import express from 'express';
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
-import { C4_STATIC_BLOWFISH_KEY, getServerRsaKeyPair } from './server/c4Crypto.ts';
+import { getBlowfishKeyByPreset, getServerRsaKeyPair } from './server/c4Crypto.ts';
 import { attachGatewayServer, broadcastGameChat, kickAccountConnections, parseUpstreamTarget } from './server/gateway.ts';
 import { store } from './server/store.ts';
 
@@ -87,7 +87,9 @@ async function start() {
       crypto: {
         rsaBits: 1024,
         rsaFingerprint: rsa.fingerprint,
-        blowfishKeyHex: C4_STATIC_BLOWFISH_KEY.toString('hex').toUpperCase(),
+        blowfishKeyPreset: cfg.blowfishKeyPreset,
+        blowfishEndian: cfg.blowfishEndian,
+        blowfishKeyHex: getBlowfishKeyByPreset(cfg.blowfishKeyPreset).toString('hex').toUpperCase(),
       },
       stats: store.getStatsSnapshot(),
     });
@@ -209,6 +211,10 @@ async function start() {
     if (typeof b.rateSp === 'number' && b.rateSp >= 1 && b.rateSp <= 1000) patch.rateSp = Math.floor(b.rateSp);
     if (typeof b.rateAdena === 'number' && b.rateAdena >= 1 && b.rateAdena <= 1000) patch.rateAdena = Math.floor(b.rateAdena);
     if (b.initFormat === 'c4_785a' || b.initFormat === 'c4_c621') patch.initFormat = b.initFormat;
+    if (b.blowfishKeyPreset === 'il_16' || b.blowfishKeyPreset === 'c4_20' || b.blowfishKeyPreset === 'c4_21' || b.blowfishKeyPreset === 'c1_21') {
+      patch.blowfishKeyPreset = b.blowfishKeyPreset;
+    }
+    if (b.blowfishEndian === 'le' || b.blowfishEndian === 'be') patch.blowfishEndian = b.blowfishEndian;
     if (typeof b.publicGameIp === 'string' && /^\d{1,3}(\.\d{1,3}){3}$/.test(b.publicGameIp.trim())) {
       patch.publicGameIp = b.publicGameIp.trim();
     }

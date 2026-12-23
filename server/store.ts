@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { hashPassword, verifyPassword } from './c4Crypto.ts';
+import { hashPassword, verifyPassword, type BlowfishKeyPreset } from './c4Crypto.ts';
 
 export type GatewayMode = 'embedded' | 'proxy';
 export type InitFormat = 'c4_785a' | 'c4_c621';
+export type BlowfishEndian = 'le' | 'be';
 
 export interface ServerConfig {
   mode: GatewayMode;
@@ -20,6 +21,8 @@ export interface ServerConfig {
   loginTarget: string;
   gameTarget: string;
   initFormat: InitFormat;
+  blowfishKeyPreset: BlowfishKeyPreset;
+  blowfishEndian: BlowfishEndian;
   publicGameIp: string;
   publicGamePort: number;
 }
@@ -159,6 +162,8 @@ function defaultPersistedData(): PersistedData {
       loginTarget: (process.env.KILLER_LOGIN_TARGET || '').trim(),
       gameTarget: (process.env.KILLER_GAME_TARGET || '').trim(),
       initFormat: 'c4_785a',
+      blowfishKeyPreset: 'il_16',
+      blowfishEndian: 'le',
       publicGameIp: '127.0.0.1',
       publicGamePort: 7777,
     },

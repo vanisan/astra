@@ -1,14 +1,42 @@
 import crypto from 'node:crypto';
 import { L2Blowfish } from './blowfish.ts';
 
+export type BlowfishKeyPreset = 'il_16' | 'c4_20' | 'c4_21' | 'c1_21';
+
+export const BLOWFISH_KEY_PRESETS: Record<BlowfishKeyPreset, Buffer> = {
+  // Standard L2J C4/C5/Interlude static key (16 bytes)
+  il_16: Buffer.from([
+    0x6b, 0x60, 0xcb, 0x5b, 0x82, 0xce, 0x90, 0xb1,
+    0xcc, 0x2b, 0x6c, 0x55, 0x6c, 0x6c, 0x6c, 0x6c,
+  ]),
+  // Classic C4 static key without trailing null byte (20 bytes: _;5.]94-31==-%xT!^[$)
+  c4_20: Buffer.from([
+    0x5f, 0x3b, 0x35, 0x2e, 0x5d, 0x39, 0x34, 0x2d,
+    0x33, 0x31, 0x3d, 0x3d, 0x2d, 0x25, 0x78, 0x54,
+    0x21, 0x5e, 0x5b, 0x24,
+  ]),
+  // Classic C4 static key with trailing null byte (21 bytes)
+  c4_21: Buffer.from([
+    0x5f, 0x3b, 0x35, 0x2e, 0x5d, 0x39, 0x34, 0x2d,
+    0x33, 0x31, 0x3d, 0x3d, 0x2d, 0x25, 0x78, 0x54,
+    0x21, 0x5e, 0x5b, 0x24, 0x00,
+  ]),
+  // Early C1/C2 static key (21 bytes: [;'.]94-31==-%&@!^+] + \0)
+  c1_21: Buffer.from([
+    0x5b, 0x3b, 0x27, 0x2e, 0x5d, 0x39, 0x34, 0x2d,
+    0x33, 0x31, 0x3d, 0x3d, 0x2d, 0x25, 0x26, 0x40,
+    0x21, 0x5e, 0x2b, 0x5d, 0x00,
+  ]),
+};
+
 /**
- * Standard static Blowfish key used by Lineage II Chronicle 4 Login Server (protocol 656 / 0x785a).
+ * Default static Blowfish key used by Lineage II C4 Login Server.
  */
-export const C4_STATIC_BLOWFISH_KEY = Buffer.from([
-  0x5f, 0x3b, 0x35, 0x2e, 0x5d, 0x39, 0x34, 0x2d,
-  0x33, 0x31, 0x3d, 0x3d, 0x2d, 0x25, 0x78, 0x54,
-  0x21, 0x5e, 0x5b, 0x24, 0x00,
-]);
+export const C4_STATIC_BLOWFISH_KEY = BLOWFISH_KEY_PRESETS.il_16;
+
+export function getBlowfishKeyByPreset(preset: BlowfishKeyPreset): Buffer {
+  return BLOWFISH_KEY_PRESETS[preset] || BLOWFISH_KEY_PRESETS.il_16;
+}
 
 /**
  * Exact L2J RSA public key modulus scrambling applied to the 128-byte modulus in the Init packet.
@@ -207,8 +235,8 @@ export class L2GameXorCrypt {
   }
 }
 
-export function createStaticLoginCipher(): L2Blowfish {
-  return new L2Blowfish(C4_STATIC_BLOWFISH_KEY);
+export function createStaticLoginCipher(preset: BlowfishKeyPreset = 'il_16'): L2Blowfish {
+  return new L2Blowfish(getBlowfishKeyByPreset(preset));
 }
 
 /**

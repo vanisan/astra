@@ -191,7 +191,9 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
   store.emit('connection:open', conn);
 
   const rsaPair = getServerRsaKeyPair();
-  const cipher = createStaticLoginCipher();
+  const cfg = store.getConfig();
+  const cipher = createStaticLoginCipher(cfg.blowfishKeyPreset);
+  const bfEndian = cfg.blowfishEndian || 'le';
   const sessionId = crypto.randomInt(1, 0x7fffffff);
   let authedUser = '';
   let sessionKey = { loginOk1: 0, loginOk2: 0, playOk1: 0, playOk2: 0 };
@@ -204,7 +206,7 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     const block = Buffer.alloc(paddedSize, 0);
     rawPayload.copy(block, 0);
     appendChecksum(block);
-    cipher.encrypt(block);
+    cipher.encrypt(block, 0, block.length, bfEndian);
     const framed = framePacket(block);
     ws.send(framed);
     conn.bytesOut += framed.length;
@@ -224,12 +226,11 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
 
   // Send Blowfish-encrypted, 8-byte aligned Init (0x00) packet immediately upon WebSocket connect.
   // C4 clients reject any login payload whose length (excluding 2-byte header) is not a multiple of 8.
-  const cfg = store.getConfig();
   const initPayload = buildLoginInitPacket(sessionId, rsaPair.scrambledModulus, cfg.initFormat);
   if (cfg.initFormat === 'c4_c621') {
     // c4_c621 already includes encXORPass trailer and is padded to 8-byte boundary (184B).
     const block = Buffer.from(initPayload);
-    cipher.encrypt(block);
+    cipher.encrypt(block, 0, block.length, bfEndian);
     const framed = framePacket(block);
     ws.send(framed);
     conn.bytesOut += framed.length;
@@ -242,7 +243,7 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
       bytes: framed.length,
       sessionId: id,
       account: '',
-      summary: `sessionId=${sessionId} format=${cfg.initFormat} rsa=${rsaPair.fingerprint} payload=${block.length}B`,
+      summary: `sessionId=${sessionId} format=${cfg.initFormat} key=${cfg.blowfishKeyPreset}/${bfEndian} payload=${block.length}B`,
       hexPreview: formatHexPreview(initPayload),
     });
   } else {
@@ -250,7 +251,7 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     sendEncrypted(
       initPayload,
       'Init',
-      `sessionId=${sessionId} format=${cfg.initFormat} rsa=${rsaPair.fingerprint} payload=144B`,
+      `sessionId=${sessionId} format=${cfg.initFormat} key=${cfg.blowfishKeyPreset}/${bfEndian} payload=144B`,
     );
   }
 
@@ -271,7 +272,7 @@ function attachEmbeddedLoginSession(ws: WebSocket, req: http.IncomingMessage): v
     }
 
     const buf = Buffer.from(encrypted);
-    cipher.decrypt(buf);
+    cipher.decrypt(buf, 0, buf.length, bfEndian);
     const checksumOk = verifyChecksum(buf);
     const opcode = buf[0];
     const opcodeHex = `0x${opcode.toString(16).padStart(2, '0')}`;
